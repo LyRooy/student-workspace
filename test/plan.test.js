@@ -470,7 +470,7 @@ test('archiwizacja zadań Kanban po 7 dniach i uzupełnianie completedAt', () =>
   );
 
   const res = reconcileKanbanArchive(board, '2026-11-14');
-  assert.deepEqual(res, { changed: true, archivedCount: 1, stampedCount: 1, deletedCount: 0 });
+  assert.deepEqual(res, { changed: true, archivedCount: 1, stampedCount: 1, deletedCount: 0, escalatedCount: 0 });
   assert.equal(validateKanban(board).cards.length, 4);
 
   const byId = Object.fromEntries(board.cards.map((c) => [c.id, c]));
@@ -481,7 +481,7 @@ test('archiwizacja zadań Kanban po 7 dniach i uzupełnianie completedAt', () =>
   assert.equal(byId.todo_stale_field.completedAt, undefined);
 
   // Ponowne uruchomienie tego samego dnia nie wprowadza już żadnych zmian
-  assert.deepEqual(reconcileKanbanArchive(board, '2026-11-14'), { changed: false, archivedCount: 0, stampedCount: 0, deletedCount: 0 });
+  assert.deepEqual(reconcileKanbanArchive(board, '2026-11-14'), { changed: false, archivedCount: 0, stampedCount: 0, deletedCount: 0, escalatedCount: 0 });
 
   // Po upływie 7 dni od nadania dzisiejszej daty (2026-11-21) zadanie bez wcześniejszej daty też trafia do archiwum
   const weekLater = reconcileKanbanArchive(board, '2026-11-21');
@@ -493,7 +493,7 @@ test('archiwizacja zadań Kanban po 7 dniach i uzupełnianie completedAt', () =>
   // Zadania w archiwum pozostają przed upływem 30 dni, a po 30 dniach są trwale usuwane
   assert.equal(KANBAN_ARCHIVE_RETENTION_DAYS, 30);
   const beforeExpiry = reconcileKanbanArchive(board, '2026-12-13');
-  assert.deepEqual(beforeExpiry, { changed: false, archivedCount: 0, stampedCount: 0, deletedCount: 0 });
+  assert.deepEqual(beforeExpiry, { changed: false, archivedCount: 0, stampedCount: 0, deletedCount: 0, escalatedCount: 0 });
   assert.equal(board.cards.length, 4);
 
   const atFirstExpiry = reconcileKanbanArchive(board, '2026-12-14');
@@ -506,4 +506,27 @@ test('archiwizacja zadań Kanban po 7 dniach i uzupełnianie completedAt', () =>
   assert.equal(atSecondExpiry.changed, true);
   assert.equal(atSecondExpiry.deletedCount, 2);
   assert.deepEqual(board.cards.map((c) => c.id), ['todo_stale_field']);
+});
+
+test('automatyczna zmiana priorytetu na wysoki przy zbliżającym się terminie (<= 3 dni)', () => {
+  const board = emptyKanban();
+  board.cards.push(
+    { id: 'far', columnId: 'todo', title: 'Za 4 dni', priority: 'low', dueDate: '2026-11-18', order: 0 },
+    { id: 'soon', columnId: 'todo', title: 'Za 3 dni', priority: 'medium', dueDate: '2026-11-17', order: 1 },
+    { id: 'done_soon', columnId: 'done', title: 'Już zrobione', priority: 'low', dueDate: '2026-11-15', completedAt: '2026-11-14', order: 0 },
+  );
+
+  const res = reconcileKanbanArchive(board, '2026-11-14');
+  assert.equal(res.changed, true);
+  assert.equal(res.escalatedCount, 1);
+
+  const byId = Object.fromEntries(board.cards.map((c) => [c.id, c]));
+  assert.equal(byId.far.priority, 'low');
+  assert.equal(byId.soon.priority, 'high');
+  assert.equal(byId.done_soon.priority, 'low');
+
+  // Następnego dnia zadanie "Za 4 dni" wchodzi w próg 3 dni i również dostaje priorytet wysoki
+  const nextDay = reconcileKanbanArchive(board, '2026-11-15');
+  assert.equal(nextDay.escalatedCount, 1);
+  assert.equal(byId.far.priority, 'high');
 });

@@ -57,6 +57,7 @@ export const DEFAULT_KANBAN_COLUMNS = [
 ];
 export const KANBAN_ARCHIVE_AFTER_DAYS = 7;
 export const KANBAN_ARCHIVE_RETENTION_DAYS = 30;
+export const KANBAN_DUE_SOON_DAYS = 3;
 
 export const emptyKanban = () => ({
   schemaVersion: SCHEMA_VERSION,
@@ -349,15 +350,18 @@ export function validateKanban(kanban) {
 
 /**
  * Uzupełnia datę ukończenia (`completedAt`) dla zadań w kolumnie „Zrobione”,
+ * podnosi priorytet na wysoki (`high`) przy zbliżającym się terminie (<= KANBAN_DUE_SOON_DAYS dni),
  * automatycznie archiwizuje zadania starsze niż KANBAN_ARCHIVE_AFTER_DAYS dni
  * oraz usuwa zadania z archiwum po upływie KANBAN_ARCHIVE_RETENTION_DAYS dni.
  */
 export function reconcileKanbanArchive(kanban, todayStr) {
   const doneColId = kanban.columns.length > 1 ? kanban.columns[kanban.columns.length - 1].id : null;
+  const dueSoonCutoff = addDays(todayStr, KANBAN_DUE_SOON_DAYS);
   let changed = false;
   let archivedCount = 0;
   let stampedCount = 0;
   let deletedCount = 0;
+  let escalatedCount = 0;
   const keptCards = [];
 
   for (const card of kanban.cards) {
@@ -388,12 +392,19 @@ export function reconcileKanbanArchive(kanban, todayStr) {
         archivedCount++;
         changed = true;
       }
-    } else if (card.completedAt) {
-      delete card.completedAt;
-      changed = true;
+    } else {
+      if (card.completedAt) {
+        delete card.completedAt;
+        changed = true;
+      }
+      if (card.dueDate && card.dueDate <= dueSoonCutoff && card.priority !== 'high') {
+        card.priority = 'high';
+        escalatedCount++;
+        changed = true;
+      }
     }
     keptCards.push(card);
   }
   if (deletedCount > 0) kanban.cards = keptCards;
-  return { changed, archivedCount, stampedCount, deletedCount };
+  return { changed, archivedCount, stampedCount, deletedCount, escalatedCount };
 }

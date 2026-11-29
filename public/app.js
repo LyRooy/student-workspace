@@ -15,6 +15,7 @@ import {
   resolveKanbanKey,
   KANBAN_ARCHIVE_AFTER_DAYS,
   KANBAN_ARCHIVE_RETENTION_DAYS,
+  KANBAN_DUE_SOON_DAYS,
   reconcileKanbanArchive,
 } from './model.js';
 
@@ -1643,8 +1644,9 @@ function syncKanbanArchiveState({ notify = false } = {}) {
   if ($('kanbanArchiveDialog')?.open) renderKanbanArchiveList();
   reportState();
   scheduleAutoPush('kanban');
-  if (notify && (res.archivedCount > 0 || res.deletedCount > 0)) {
+  if (notify && (res.archivedCount > 0 || res.deletedCount > 0 || res.escalatedCount > 0)) {
     const msgs = [];
+    if (res.escalatedCount > 0) msgs.push(`podniesiono priorytet na wysoki dla ${res.escalatedCount} zadań ze zbliżającym się terminem`);
     if (res.archivedCount > 0) msgs.push(`przeniesiono automatycznie do archiwum ${res.archivedCount} ukończonych zadań (starszych niż ${KANBAN_ARCHIVE_AFTER_DAYS} dni)`);
     if (res.deletedCount > 0) msgs.push(`usunięto trwale z archiwum ${res.deletedCount} zadań starszych niż ${KANBAN_ARCHIVE_RETENTION_DAYS} dni`);
     const summary = msgs.join(' oraz ');
@@ -1673,10 +1675,17 @@ function getDueDateStatus(dueDate, isDoneCol) {
   if (!dueDate) return null;
   const diffDays = Math.round((Date.parse(dueDate + 'T12:00:00Z') - Date.parse(today() + 'T12:00:00Z')) / 86_400_000);
   if (isDoneCol) return { label: formatDate(dueDate), variant: 'done', icon: 'ph-calendar-check' };
-  if (diffDays < 0) return { label: `Po terminie (${formatDate(dueDate)})`, variant: 'overdue', icon: 'ph-warning-circle' };
+  if (diffDays < 0) {
+    const lateDays = Math.abs(diffDays);
+    return {
+      label: `${lateDays} ${lateDays === 1 ? 'dzień' : 'dni'} po terminie (${formatDate(dueDate)})`,
+      variant: 'overdue',
+      icon: 'ph-warning-circle',
+    };
+  }
   if (diffDays === 0) return { label: 'Dzisiaj!', variant: 'due-soon', icon: 'ph-alarm' };
   if (diffDays === 1) return { label: 'Jutro', variant: 'due-soon', icon: 'ph-clock-countdown' };
-  if (diffDays <= 3) return { label: `Za ${diffDays} dni (${formatDate(dueDate)})`, variant: 'due-soon', icon: 'ph-clock' };
+  if (diffDays <= KANBAN_DUE_SOON_DAYS) return { label: `Za ${diffDays} dni (${formatDate(dueDate)})`, variant: 'due-soon', icon: 'ph-clock' };
   return { label: formatDate(dueDate), variant: 'normal', icon: 'ph-calendar-blank' };
 }
 
@@ -1742,6 +1751,7 @@ function placeKanbanCardInColumn(kanban, card, targetColumnId, targetIndex = nul
     if (!wasDone || !card.completedAt) card.completedAt = today();
   } else {
     delete card.completedAt;
+    if (card.dueDate && card.dueDate <= addDays(today(), KANBAN_DUE_SOON_DAYS)) card.priority = 'high';
   }
   const colCards = kanban.cards
     .filter((c) => !c.archivedAt && c.columnId === targetColumnId && c.id !== card.id)
@@ -2400,6 +2410,7 @@ function saveKanbanCard(event) {
         if (doneColId && columnId === doneColId) card.completedAt = today();
         kanban.cards.push(card);
       }
+      reconcileKanbanArchive(kanban, today());
     });
     $('kanbanCardDialog').close();
   } catch (err) {
