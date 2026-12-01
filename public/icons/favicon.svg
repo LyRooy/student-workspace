@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1f594d"/>
+      <stop offset="100%" stop-color="#12322b"/>
+    </linearGradient>
+    <clipPath id="cardClip">
+      <rect x="11" y="15" width="42" height="38" rx="8"/>
+    </clipPath>
+  </defs>
+
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="13.25" fill="none" stroke="#3c8574" stroke-opacity="0.45" stroke-width="1.5"/>
+
+  <g clip-path="url(#cardClip)">
+    <rect x="11" y="15" width="42" height="38" fill="#f5f5ef"/>
+    <rect x="11" y="15" width="42" height="11" fill="#2a6f60"/>
+  </g>
+
+  <rect x="19" y="10" width="5" height="9" rx="2.5" fill="#e0a15e"/>
+  <rect x="40" y="10" width="5" height="9" rx="2.5" fill="#e0a15e"/>
+
+  <rect x="15" y="29" width="9" height="11" rx="2.5" fill="#163d36"/>
+  <rect x="15" y="42.5" width="9" height="6.5" rx="2.2" fill="#88b8a8"/>
+
+  <rect x="27.5" y="29" width="9" height="6.5" rx="2.2" fill="#88b8a8"/>
+  <rect x="27.5" y="38" width="9" height="11" rx="2.5" fill="#d08b43"/>
+
+  <rect x="40" y="29" width="9" height="13.5" rx="2.5" fill="#2f7a68"/>
+  <rect x="40" y="45" width="9" height="4" rx="2" fill="#163d36"/>
+</svg>
