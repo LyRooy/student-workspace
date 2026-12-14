@@ -110,6 +110,7 @@ let autoPullInFlight = false;
 let cloudSyncState = 'unconfigured'; // 'unconfigured' | 'synced' | 'pending' | 'dirty' | 'error'
 let cloudSyncDetail = '';
 let lastAutoPullAt = 0;
+const conflictTargets = new Set();
 
 const TARGETS = {
   plan: {
@@ -701,8 +702,12 @@ function updateLiveTimeIndicator() {
   const currentToday = today();
   if (currentToday !== lastRenderedToday) {
     lastRenderedToday = currentToday;
-    syncKanbanArchiveState({ notify: true });
     render();
+    if (hasCloudToken() && isAutoSyncEnabled() && !kanbanState.dirty) {
+      autoPullFromCloud(true).finally(() => syncKanbanArchiveState({ notify: true }));
+    } else {
+      syncKanbanArchiveState({ notify: true });
+    }
     return;
   }
 
@@ -2813,10 +2818,17 @@ function saveConnection(event) {
     saveOrRemove(TOKEN_KEY, token);
     localStorage.setItem(AUTO_SYNC_KEY, String(autoSyncEnabled));
 
-    if (rawPlanId !== prevPlanId) persistTarget('plan', { ...clone(state), etag: null });
-    if (rawKanbanId !== prevKanbanId) persistTarget('kanban', { ...clone(kanbanState), etag: null });
+    if (rawPlanId !== prevPlanId) {
+      persistTarget('plan', { ...clone(state), etag: null });
+      conflictTargets.delete('plan');
+    }
+    if (rawKanbanId !== prevKanbanId) {
+      persistTarget('kanban', { ...clone(kanbanState), etag: null });
+      conflictTargets.delete('kanban');
+    }
+    if (!token) conflictTargets.clear();
 
-    cloudSyncState = hasCloudToken() ? 'synced' : 'unconfigured';
+    cloudSyncState = !hasCloudToken() ? 'unconfigured' : (conflictTargets.size > 0 ? 'error' : 'synced');
     updateConnectionButtonLabel();
     updateCloudStatusIndicator();
     $('connectionError').textContent = '';
@@ -2886,7 +2898,7 @@ async function callApi(
 
 async function runAutoPush(target, { keepalive = false } = {}) {
   const cfg = TARGETS[target];
-  if (busy || storageBlocked || !hasCloudToken() || !isAutoSyncEnabled() || !cfg.getState().dirty) {
+  if (busy || storageBlocked || !hasCloudToken() || !isAutoSyncEnabled() || !cfg.getState().dirty || conflictTargets.has(target)) {
     updateCloudStatusIndicator();
     return;
   }
@@ -2919,11 +2931,13 @@ async function runAutoPush(target, { keepalive = false } = {}) {
       if (!stillSame) scheduleAutoPush(target);
     }
 
+    conflictTargets.delete(target);
     const timeLabel = new Date().toLocaleTimeString('pl-PL');
-    cloudSyncState = 'synced';
-    cloudSyncDetail = timeLabel;
+    cloudSyncState = conflictTargets.size > 0 ? 'error' : 'synced';
+    if (conflictTargets.size === 0) cloudSyncDetail = timeLabel;
     if (!state.dirty && !kanbanState.dirty) setStatus(`Auto-zapis w chmurze (${fileKey}) · ${timeLabel}.`);
   } catch (err) {
+    if (err.isConflict) conflictTargets.add(target);
     cloudSyncState = 'error';
     cloudSyncDetail = err.isConflict ? `Konflikt wersji (${fileKey}) — pobierz lub nadpisz ręcznie w Menu` : `${err.message}`;
     setStatus(
@@ -2938,6 +2952,11 @@ async function runAutoPush(target, { keepalive = false } = {}) {
 }
 
 function scheduleAutoPush(target) {
+  if (conflictTargets.has(target)) {
+    cloudSyncState = 'error';
+    updateCloudStatusIndicator();
+    return;
+  }
   if (cloudSyncState === 'error') cloudSyncState = 'dirty';
   if (!hasCloudToken() || !isAutoSyncEnabled() || storageBlocked) {
     updateCloudStatusIndicator();
@@ -2955,6 +2974,7 @@ function scheduleAutoPush(target) {
 function flushPendingAutoPushKeepalive() {
   if (!hasCloudToken() || !isAutoSyncEnabled() || storageBlocked || busy) return;
   for (const target of ['plan', 'kanban']) {
+    if (conflictTargets.has(target)) continue;
     const cfg = TARGETS[target];
     if (cfg.getTimer() !== null) {
       clearTimeout(cfg.getTimer());
@@ -2968,7 +2988,7 @@ async function autoPullTarget(target, token) {
   const cfg = TARGETS[target];
   const st = cfg.getState();
   if (st.dirty || cfg.getTimer() !== null) {
-    if (st.dirty && cfg.getTimer() === null) scheduleAutoPush(target);
+    if (st.dirty && cfg.getTimer() === null && !conflictTargets.has(target)) scheduleAutoPush(target);
     return false;
   }
   const data = await callApi('pull', token, getActiveId(target), target, {
@@ -3007,8 +3027,10 @@ async function autoPullFromCloud(isInitial = false) {
     const pulledPlan = await autoPullTarget('plan', token);
     const pulledKanban = await autoPullTarget('kanban', token);
     const timeLabel = new Date().toLocaleTimeString('pl-PL');
-    cloudSyncState = 'synced';
-    cloudSyncDetail = timeLabel;
+    if (conflictTargets.size === 0) {
+      cloudSyncState = 'synced';
+      cloudSyncDetail = timeLabel;
+    }
     if (pulledPlan || pulledKanban) {
       const parts = [pulledPlan && 'plan zajęć', pulledKanban && 'tablicę Kanban'].filter(Boolean);
       setStatus(`Auto-synchronizacja: pobrano z chmury (${parts.join(' i ')}) · ${timeLabel}.`);
@@ -3055,9 +3077,10 @@ async function sync(direction) {
     persistTarget(target, next);
     cfg.onAfterPull();
 
+    conflictTargets.delete(target);
     const timeLabel = new Date().toLocaleTimeString('pl-PL');
-    cloudSyncState = 'synced';
-    cloudSyncDetail = timeLabel;
+    cloudSyncState = conflictTargets.size > 0 ? 'error' : 'synced';
+    if (conflictTargets.size === 0) cloudSyncDetail = timeLabel;
     setStatus(`Zsynchronizowano ${cfg.label} (${fileKey}) · ${timeLabel}.`);
   } catch (err) {
     cloudSyncState = 'error';
